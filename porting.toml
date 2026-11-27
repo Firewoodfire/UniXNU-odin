@@ -278,11 +278,14 @@ evidence = [
 id = "packaging"
 status = "host-verified"
 components = []
-paths = ["scripts/*payload*", "scripts/*image*", "scripts/*flash*", "patches/**", "package/Kit.toml"]
+paths = ["scripts/*payload*", "scripts/*image*", "scripts/*flash*", "scripts/test-odin-entry-milestone.py", "patches/**", "package/Kit.toml"]
 inputs = ["Identify the image assembly hardware, resources and existing component interfaces for this board."]
 configuration = ["Record the board.toml fields, DTS properties and defconfig values used for image assembly."]
 procedure = ["Follow the image assembly stage in the porting guide and record the actual commands."]
-findings = ["For the 21H461 entry control, the board series selects only odin-early-entry-markers.patch. A clean patch application or a successful prelink is not a placement test: read back the FAT kernel from the Android boot image and run scripts/check-odin-entry-control.py on it before sending it to the device."]
+findings = [
+  "For the 21H461 entry control, the board series selects only odin-early-entry-markers.patch. A clean patch application or a successful prelink is not a placement test: read back the FAT kernel from the Android boot image and run scripts/check-odin-entry-control.py on it before sending it to the device.",
+  "Restoring the five-marker patch recovered the exact tested source (SHA-256 f0992c151c1dcf970e5f43bb1d7aa0bcb3a19a3e7df64dd009bc9a2f2045f14c). The archived Android v1 image has its FAT at 0x175000 and contains kernel c1095b4c3967ad05ee3d1415e3b1c8de4e5fb895bde694fdfcaeeff96f96081a. The milestone regression inspects that extracted file and rejects the 031e post-MMU candidate; it does not qualify a new image or measure another device boot.",
+]
 completion = ["Kernel and prelink succeed, payload contains all declared inputs, and the boot image matches the bootloader format and size limit."]
 limits = ["An image digest and successful fastboot transfer identify the bytes sent; neither demonstrates that the kernel passed its last visible checkpoint."]
 next_action = ["For the entry control, compare the linked and FAT-extracted Mach-Os, keep the existing FD and Android DTB fixed, and associate each hardware photo with its one-shot boot image hash."]
