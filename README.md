@@ -1,6 +1,14 @@
 # UniXNU-odin
 
-小米 MIX 4（`odin`，SM8350-AC / 骁龙 888+）的 UniXNU 设备仓库，首个系统目标 `ipados-17.7.11-21H461`（arm64e）。
+小米 MIX 4（`odin`，SM8350-AC / 骁龙 888+）的 UniXNU 实验性移植。本仓目标是 iPadOS 17.7.11（`21H461`，arm64e）。
+
+## 来源与致谢
+
+- **板级基线**来自 [3364789753/UniXNU-odin（78ef1d7）](https://github.com/3364789753/UniXNU-odin/tree/78ef1d70cea4d58a342c680fd9674683e0165870)。感谢上游贡献者整理板级配置、设备树和实测记录。本地导入版与该快照的 `dts/`、`configs/`、`docs/` 目录具有相同的 Git 树对象；它们不是本仓从零编写的。
+- **启动诊断**沿用 [chenmingjie1/UniXNU-odin 的早期色块与 MMU 诊断补丁](https://github.com/chenmingjie1/UniXNU-odin/tree/b6e4bf9c43957d8b8dcd56dba3e63e4bb34bee80/patches/xnu)。感谢作者公开同机型的调试方法及[实机结果](https://github.com/chenmingjie1/UniXNU-odin/blob/b6e4bf9c43957d8b8dcd56dba3e63e4bb34bee80/README.md)：SpringBoard 与 ST 触摸是其 **iOS 16.5（20F66）** 的成绩，不是本仓 21H461 的结果。
+- **固件与构建**依赖 [qine233/uefi-odin](https://github.com/qine233/uefi-odin/tree/be458d2b4a5db991209eb81e1d10b3db9d08d7d2) 的 odin 平台包、[Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) 的固件框架、[UniXNU](https://github.com/UniXNU/UniXNU) 的移植工具和 [Apple XNU](https://github.com/apple-oss-distributions/xnu/tree/xnu-10063.141.1) 内核。各组件的许可分别列在[下文](#组件与许可)。
+
+**本仓实机进度（2026-11-28）：确认到灰色 `mark4`，尚未验证 XNU 打开 MMU。** 本仓把上游探针适配到 21H461，并核对启动镜像里实际装入的内核。04:22 的一次性启动中，操作者报告的第五个色块与照片相符；它位于启动页表构造之后、写 `SCTLR_EL1` 之前。这个位置是已到达的下限，不是已知故障点。后续 post-MMU 候选未通过主机核查，未发往设备；`arm_init`、根卷挂载、用户态也未获验证。镜像与照片的 SHA-256、指令位置和撤回原因见[21H461 入口核查](docs/21h461-entry-review.md)。
 
 | 文档 | 内容 |
 | --- | --- |
@@ -9,18 +17,20 @@
 | [porting.toml](porting.toml) | 13 个结构化移植领域与证据 |
 | [board.toml](board.toml) | 板级身份、组件、内核与 ADT 配置 |
 
-## 开机链路
+## 板级基线的开机链路（历史记录）
+
+下列构建、子系统和设备表来自板级上游 2026-11-05 至 11-06 的记录。旧镜像、测试机、分区几何和构建环境均不能直接套用到本次 `mark4` 实验；本次启动的证据以上述 11-28 记录为准。
 
 | # | 阶段 | 产物 | 状态 | 位置 |
 | --- | --- | --- | --- | --- |
 | 0 | 设备输入 | `facts/`、userdata 几何、DRAM、根卷 UUID | 已齐（2026-11-05 实测） | [scripts/collect-device-inputs.sh](scripts/collect-device-inputs.sh) |
-| 1 | 共享 SoC 支持 | `UniXNU-sm8350-common@7fffe97` | 完成（v0.3.1：八核按本机 DT 分成 4×A55 / 3×A78 / 1×X1） | [feeds.toml](feeds.toml) |
+| 1 | 共享 SoC 支持 | 上游记录的 `UniXNU-sm8350-common@7fffe97` | 原记录给出 4×A55 / 3×A78 / 1×X1；本地走重建的输入，未独立比对原 SoC 提交 | [feeds.toml](feeds.toml) |
 | 2 | 板级仓库与 ADT | `board.toml`、`dts/odin.dts` | 完成（`example = false`，构建锁已解除） | [board.toml](board.toml) |
 | 3 | 依赖解析 | `unixnu.lock` 9 个固定源 | 完成 | [unixnu.lock](unixnu.lock) |
 | 4 | 固件 | `SILICIUM_UEFI.fd` 2 MiB（sha256 `59d21101…`，只是这一份产物的标识：整树重编会重链 160 个模块，字节不可复现） | 已编译，预检八条全绿（第一条 `sync-odin-uefi.py` 把 overlay 差异装进检出，不再靠手动 `cp`），`[firmware] patches` 也真正生效（GIC 未注册 handler 的电平中断会被 mask）。文档要求的六模块确认逐字节在 `FVMAIN.Fv` 里（`UniXNURamDiskDxe`/`DarwinBoot` 之前只在 `APRIORI.inc`，等于没进 FD；FV 内容清单是 `DXE.inc`）；SEC 的 x0→GUID HOB 由 `Resources/Patches/Sec-EntryArg.patch` 补上，`Sec.map` 与 FD 偏移 `0xcb78` 都对上；trace 驱动新增 `fdt handoff:` / `memory map:` 两行，第一跑就能自己回答「payload 那块内存还在不在」 | [uefi-odin](https://github.com/qine233/uefi-odin) |
 | 5 | 内核 | `kernel.macho` 51,937,280 B（sha256 `14d587cd…`） | 源码构建 + prelink 都跑过（`logs/kernel-bootstrap.log` 40 MB、`tree/build/xnu/ios-obj/` 528 MB、123 个 compile record），但 prelink 报告「可执行字节没变」——`[kernel] archives` 是空的，没选任何驱动归档，不是编不出来 | [configs/odin_defconfig](configs/odin_defconfig) |
 | 6 | 根文件系统 | `userdata-root.img` | 未构建：需要 `--unique-chip-id` 与实机分区写入 | [docs/bringup-zh.md](docs/bringup-zh.md) |
-| 7 | 首启 | `boot.img` 85,536,768 B（80 MiB payload + 定时 reset），FD-only 1,650,688 B | 停止点已定位并修掉：镜像里的 DTB 先缺 `qcom,msm-id`（ABL 报 `No match found for Soc Dtb type`），补上后缺 `/__symbols__`（报 `ufdt apply overlay failed`）。换成厂商基座 SoC 树（476052 B）后 ABL 走到 `Start EBS`，**固件第一次真正被交接执行**；带 payload 的那次启动既不回 fastboot 也不出现在 USB 上，只能靠长按电源键恢复，所以内核探针改用 `entry_probe_reset_delay = 6`（panic screen 与 reset 的洞在同一份填充区里放不下）。两个镜像已按带 HOB 的新 FD 重打，等设备回来 `fastboot boot` | 08:25 对 v10 payload 做了一次 `fastboot boot`（`Sending OKAY 1.939s`/`Booting OKAY 0.169s`，任何分区都没写），08:26:30 **设备自己回到 recovery**——04:20 那次要靠长按电源键，带 `--reset-delay 6` 的内核副本确实会自己收尾；但 adb 只在线约 90 秒，挂载命令到达时 USB 已掉，所以这份 FD 写的 `UNIXNU.TXT` 还是没读到。08:20 从 recovery 只读挂载拉回的五个 `UefiLog*.txt` 属于更早的镜像（没有仪器、也没有 `DarwinBoot`）：都到 `Start EBS`、都没有 `ReadyToBoot`，所以当时的停止点在 DXE 内部。读日志不再需要往 `boot_a` 刷 recovery：原厂 recovery 的 adbd 就是 uid=0，`read-boot-trace.py pull` 走的就是这条路 | | [docs/bringup-zh.md](docs/bringup-zh.md) |
+| 7 | 首启观察 | v10 `boot.img`（85,536,768 B） | 厂商 DTB 纠正后，旧日志可见 `Start EBS`。v10 的一次性启动被接收，随后设备回到 recovery，但未取回对应的 `UNIXNU.TXT`，不能据此断定内核探针执行或停在何处 | [上游 v10 记录](https://github.com/3364789753/UniXNU-odin/blob/78ef1d70cea4d58a342c680fd9674683e0165870/README.md) |
 
 ## 子系统进度
 
@@ -130,7 +140,7 @@ sh package/run-tests.sh
 | 根文件系统与 `userdata` 写入 | 要 `--unique-chip-id`（平台种子，不入库），且 `[userdata]` 是绝对 LBA，写下去就改掉本机分区 | 见 [docs/bringup-zh.md](docs/bringup-zh.md) 的写入与回滚一节，先确认备份 |
 | `.ftb` 刷写后的回读 | 固件文件已取到（`facts/st_fts_k8.ftb`），但写入需要真机 flash | 首次刷写运行时观察 |
 | 固件到 XNU 的那一段还没接上机 | 文档「Required integration」要求的六个模块里，本 FD 原先只有 DiskIo 与 Fat 两个；补上之后复查又发现 `UniXNURamDiskDxe`/`DarwinBoot` 只在 `APRIORI.inc` 里，而 FV 的内容清单是 `DXE.inc`，GenFds 对只在 APRIORI 出现的模块一声不响地丢掉——编译过 ≠ 打进去。第二处缺口在共享树：upstream Mu-Silicium 的 SEC 根本不保存 x0（`grep -rni EntryArg` 在 `Silicon/Silicium`、`Common/Mu`、`Common/Mu_OEM_Sample` 全空），所以 `UniXNURamDiskDxe` 只会打印 `no entry argument HOB` | 六件现在逐字节在 `FVMAIN.Fv`（按 `FILE_GUID` 与 `UNIXNURAMDISK`/`DarwinBoot` 字符串各命中数核对），SEC 的 x0→GUID HOB 由 `apply-odin-sec-patch.py` 打上，FD 偏移 `0xcb78` 即那 16 字节；FD 仍 0x200000，两个镜像已重打待 `fastboot boot`，读 `UNIXNU.TXT` 与 `DARWINBOOT: command line:` |
-| v10 之后的一次真机读回还没拿到 | 08:21 进 fastboot、08:25 `fastboot boot` v10 payload（`Sending OKAY 1.939s`/`Booting OKAY 0.169s`，没写任何分区），08:26:30 **自己回到 recovery**（04:20 那次要靠长按电源键，这次带 `--reset-delay 6` 的内核副本按设计收尾了）；但它只在 adb 上待了约 90 秒，挂载命令到达时 USB 已经掉了，所以 v10 固件那份 `UNIXNU.TXT` 还没读到；08:20 从 recovery 拉回的五个 `UefiLog*.txt` 是更早镜像的，`Start EBS` 到底、没有 `ReadyToBoot`，说明当时的停止点在 DXE 里 | 设备再出现时第一件事是 `read-boot-trace.py pull`（已按实测改成只读挂载 + 用原厂 recovery 的 root），再看要不要用 FD-only 那次启动把「DXE 停住」和「payload 卷没挂上」分开 |
+| v10 之后的一次真机读回还没拿到 | 08:21 进 fastboot、08:25 `fastboot boot` v10 payload（`Sending OKAY 1.939s`/`Booting OKAY 0.169s`，没写任何分区），08:26:30 **自己回到 recovery**（只能证实回到了 recovery，不能确认由内核的定时探针触发）；但它只在 adb 上待了约 90 秒，挂载命令到达时 USB 已经掉了，所以 v10 固件那份 `UNIXNU.TXT` 还没读到；08:20 从 recovery 拉回的五个 `UefiLog*.txt` 是更早镜像的，`Start EBS` 到底、没有 `ReadyToBoot`，说明当时的停止点在 DXE 里 | 设备再出现时第一件事是 `read-boot-trace.py pull`（已按实测改成只读挂载 + 用原厂 recovery 的 root），再看要不要用 FD-only 那次启动把「DXE 停住」和「payload 卷没挂上」分开 |
 | 根挂载还差链接链，不缺构建 | odin 的存储驱动按文档的方式被选中：`ShengUfs` 进了 `[components] include`（共九项），`feeds.toml` 把它的源码指到本仓 `package/ufs`，于是树里的 `drivers/ShengUfs` 就是指向本仓的符号链接，`unixnu status` 报 `origin: local (feeds)`、revision 是本仓自己的 commit。`[kernel] archives` 现在写了：`archive_plan()` 看合并后的板级表，而 `profiles/arch/arm64/profile.toml` 自带八条显式条目、TOML 数组是替换不是追加，所以任何选中的 kernel-stage 组件都要有位置——本板那次停下报的是 `[kernel] archives needs component entries for: RamBlock, ShengUfs, VirtioMmioBlock`（早先记的「不写 = 隐含编所有选中组件」是错的，`libArmCpu.a` 那三个归档是被继承的条目点名才编出来的）。归档由 catalog 配方产出内核链接要读的那个 `build/sheng-ufs/libShengUfs.a`（513480 字节，`-Werror` + 对象审计，54 个 `NativeUfs` 符号）；板级 `build-odin-ufs.py` 不再往槽里拷，只把板级值读回来。Data 与日志的位置也不是配置项：驱动自己按 GPT 算（`first = last + 1 - reserve - blocks`，reserve 默认 1024 MiB、1 MiB＝256 个 4 KiB 块），本机几何下 4 GiB 的 Data 落在 LBA 60533755、日志区 61836283（末尾 32 MiB）、日志写窗口 61770747（连下面 256 MiB 导出区共 73728 块），这套数已进 `ut_place()` 的主机断言。**镜像一字未变**：`CONFIG_XNU_NATIVE_UFS` 仍未设、`native-ufs-root=1` 仍未加，两个 v10 镜像仍是 `860d63a4…`／`673a93a1…` | 实测过的启用链（09:55 那次已回退的实验）：`CONFIG_XNU_NATIVE_UFS=y` 一开，`ld` 就拒六个强符号 `_vr_open`/`_vr_verify_block`/`_vr_xnu_crypto`/`_verified_root_key`/`_verified_root_policies`/`_verified_root_policy_count` 和一个弱符号 `_boot_progress_poll`。两个端头各有名字——① `libVerifiedRootProbe.a` 要 `build/verified-root-systemos/verification.json`（所选根的 verified-root policy bundle，可用本机 IPSW 生成）；② `boot_progress_poll` 的定义在本工作区不存在，要么按兄弟板补 `package/BootProgress.c` + `scripts/build-boot-progress.py`，要么明确不开 `XNU_BOOT_PROGRESS`。链通了以后才是原先那串：`CONFIG_XNU_NATIVE_RAM_BLOCK=y`、`native-ufs-root=1`、`sheng-data-persist=1`（或 `=2`）、`--data-ramdisk` 供 owner Data seed、`sheng-log-reserve` 首次写入前定死不再改；然后按文档里程碑读回：寄存器 → DMA 与命令 → 已知块 → 根 → 持久化（不含这个驱动的内核镜像跑不到里程碑，所以里程碑排在链之后而不是并行）。另注：别的设备记录里的 `native-ufs-stream=0xe0`、`native-ufs-smmu-takeover=1` 这个实现根本不解析（流 ID 是编译期常量 `0xE0`），照抄就是加一串空转参数。原先记为「待查」的 `org.blu-sharky.NativeUfs` 身份已在文档里查完：migration.md 要求保留 `runtime_identifiers` 记录的 bundle ID，所以留着它才是合规，不是缺口 |
 | 触摸方向 | 板上没有 rotation 属性 | 实机四角点按 |
 | 零售固件 URL/哈希 | MIX 4 只发中国区包（`CNXM`），官方列 MD5 不列 SHA-256，CDN 无法确认对应版本的地址 | 确认后写入 `board.toml [firmware.image]`；`[firmware] preflight` 已按文档顺序就位，取到即生效 |
@@ -160,21 +170,16 @@ sh package/run-tests.sh
 克隆与 `unixnu fetch` 都走 SSH（`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.git@github.com:.insteadOf
 GIT_CONFIG_VALUE_0=https://github.com/`）。
 
-## 致敬上游
+## 组件与许可
 
-这个仓库能走到实机启动，是因为别人先把路铺好了。下面这些项目和它们的贡献者应当被记在这里，
-而不是把他们的结论当成自己从零推出来的：
-
-| 上游 | 它给了什么 |
+| 来源 | 可核对的贡献与边界 |
 | --- | --- |
-| [UniXNU](https://github.com/UniXNU/UniXNU)（BSD-2-Clause-Patent） | 整套移植框架：`unixnu` 命令、内核 prelink、payload 与 bootimg、组件目录、移植记录格式与文档。本仓的 `board.toml`、`porting.toml`、`scripts/` 都是按它的约定写的 |
-| [Apple xnu](https://github.com/apple-oss-distributions/xnu)（APSL 2.0） | 内核源码本体。`patches/xnu/*` 是补丁，不是重新实现；本仓只改与 odin 直接相关的锚点 |
-| chenmingjie1 的 UniXNU-odin 移植 | 第一份让 MIX 4（`odin`）真的启动到 SpringBoard 的 UniXNU 移植。本仓的启动通路、早期色块探针和帧缓冲交接的教训直接来自它。它的补丁写在 `xnu-8796` 上，本仓按 `xnu-10063.141.1` 逐条重新锚定，没有沿用模糊套用 |
-| [qine233/uefi-odin](https://github.com/qine233/uefi-odin) 与 Mu-Silicium | odin 的 UEFI 固件与 EDK II 基线；`[firmware]`、FD 构建与 SEC 入口参数 HOB 都从这两处起步 |
-| Qualcomm 与 Linux 社区的 SM8350 设备树 | 寄存器窗口、时钟、中断与 CPU 分簇的对照来源；本仓只用它交叉核对，最终值以本机 `facts/` 实测为准 |
-
-如果某一处结论来自这些项目的文档或某次对话，请把出处补进对应 `porting.toml` 区域的 evidence，
-而不是只留在这张表里。
+| [板级基线](https://github.com/3364789753/UniXNU-odin/tree/78ef1d70cea4d58a342c680fd9674683e0165870) | 该快照根目录未见整仓许可证。保留原署名，逐文件核对条款；公开可读和此处致谢都不等于获得统一的再分发授权。 |
+| [chenmingjie1 的移植](https://github.com/chenmingjie1/UniXNU-odin/tree/b6e4bf9c43957d8b8dcd56dba3e63e4bb34bee80) | 原仓说明包含不同许可，可查[分组件许可文本](https://github.com/chenmingjie1/UniXNU-odin/tree/b6e4bf9c43957d8b8dcd56dba3e63e4bb34bee80/licenses)。本仓的[早期色块补丁](patches/xnu/odin-early-entry-markers.patch)保留了原补丁的绘制循环和五个检查点，按本机帧缓冲地址与行宽取值。 |
+| [qine233 的固件包](https://github.com/qine233/uefi-odin/tree/be458d2b4a5db991209eb81e1d10b3db9d08d7d2) / [3364789753 的固件快照](https://github.com/3364789753/uefi-odin/tree/341bf0dd886e4b21385b07b897e1ea61058c244a) | 两处均有 odin 平台描述与 ACPI 表；[提交对比](https://github.com/qine233/uefi-odin/compare/341bf0dd886e4b21385b07b897e1ea61058c244a...be458d2b4a5db991209eb81e1d10b3db9d08d7d2)显示 qine233 的版本在 `341bf0d` 之后还有 6 个提交，包括内存图和板载日志修正。板级基线的 [SoC 来源记录](https://github.com/3364789753/UniXNU-odin/blob/78ef1d70cea4d58a342c680fd9674683e0165870/feeds.toml) 还列有 `qine233/UniXNU-sm8350-common@7fffe97`；核查时该地址未能公开访问，本地使用重建的 SoC 输入，不能把它说成已取回的原提交。 |
+| [UniXNU 框架许可](https://github.com/UniXNU/UniXNU/blob/main/LICENSE) / [Apple XNU 许可](https://github.com/apple-oss-distributions/xnu/blob/xnu-10063.141.1/APPLE_LICENSE) | `unixnu` 构建、prelink 和打包工具的框架许可为 BSD-2-Clause-Patent；XNU 的相应源码带 APSL 2.0 声明，具体以文件头为准。两者均不能替代板级代码、厂商固件或 Apple 系统介质各自的条款。 |
+| [UniXNU/ShengUfs（99d8bcd3）](https://github.com/UniXNU/ShengUfs/tree/99d8bcd3e43dd24fc3c8437c67b5d4cc71ab94d0) | 板级基线的 UFS 适配沿用该驱动；[差异说明](package/ufs/README.md)与[原署名和 BSD-2-Clause 许可](package/ufs/LICENSE)随组件保留。 |
+| [Inkypen79/kernel_xiaomi_odin](https://github.com/Inkypen79/kernel_xiaomi_odin/tree/a8182d2e0fe29a8fbd78fae66a6b1818a5df205f) | 感谢 Qualcomm、小米和 Linux 社区保留的设备树。板级记录据此核对 CPU、面板和总线；哪些值来自源码、哪些来自实机，见[硬件事实表](FACTS.md)。 |
 
 ## 范围外（首启里程碑）
 
