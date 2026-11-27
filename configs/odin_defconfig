@@ -1,0 +1,12 @@
+# Kernel configuration for odin (SM8350). CONFIG_XNU_<NAME> becomes XNU_<NAME>.
+# y and n are 1 and 0, a quoted string or number passes through, {tree} is the build tree.
+
+CONFIG_XNU_SOURCE_CORECRYPTO14=y
+CONFIG_XNU_SOURCE_PTHREAD=y
+CONFIG_XNU_ARM_DT_PLATFORM=y
+CONFIG_XNU_ARMCPU=y
+CONFIG_XNU_CRYPTO_BOOTSTRAP="prelinked"
+
+# SM8550-scoped implementations stay off until SM8350 equivalents exist (FACTS.md gap list).
+# CONFIG_XNU_NATIVE_UFS is not set
+# CONFIG_XNU_NATIVE_ADRENO is not set

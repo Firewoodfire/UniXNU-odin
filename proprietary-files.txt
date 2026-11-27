@@ -1,0 +1,35 @@
+# Required firmware inputs for the odin port.
+#
+# Format follows the sheng board: `path|sha256`, optionally prefixed with `-` when optional, and an
+# `@fetch <base url>` line once the official archive is pinned in board.toml [firmware.image].
+# Nothing extracted from a device or an archive is ever committed here.
+#
+# Until [firmware.image] carries the official URL and hashes, the digests below come from a
+# read-only dump of this unit (scripts/collect-device-inputs.sh, plus the dd commands in
+# docs/bringup-zh.md). They identify the exact firmware revision the port was prepared against;
+# re-verify them against the official archive before an unattended build trusts them.
+
+# UEFI volume: the DXE drivers, the panel descriptions and the raw configuration files.
+# scripts/import-odin-uefi.py slices the EDK II volume out of this image (offset 0x93000,
+# 2564096 bytes) and writes Binaries/odin in the firmware checkout. 94 modules, 51 raw files.
+xbl_a.img|14ef0bd648b68f476a6cc4aed49453e5476c1375017da9e8d2940e03ef225264
+
+# Boot image, used to read the header version and to keep a rollback copy. Never written to.
+boot_a.img|e0c67f73
+
+# ACPI table for this board: this unit ships none to dump, so the table is authored from its own
+# applied device tree and committed as source in the firmware repo
+# (uefi-odin/ACPI/Platforms/Xiaomi/odin/DSDT.asl plus the DSDT.aml compiled from it).
+# ../UniXNU-odin/scripts/check-odin-dsdt.py re-verifies every window and interrupt against
+# facts/odin-fdt.dts; the .ftb and .inf routes are unchanged.
+-odin/DSDT.aml|AUTHORED_IN_UEFI_REPO
+
+# Runtime firmware the OS drivers load, from the vendor partitions of the same build.
+-aop.mdt|REQUIRED_FROM_IMAGE
+-gpu zap (a6xx zap.b0/b1/b2 + gmu.elf)|REQUIRED_FROM_IMAGE
+-adsp.mdt and audio libraries|REQUIRED_FROM_IMAGE
+-wifi firmware (name depends on the identified qca6490 vs wil6210 SKU)|REQUIRED_FROM_IMAGE
+# Touch firmware, read out of the mounted vendor image on 2026-11-06 (facts/, never committed).
+# The recovery kernel names it: parse_dt:fw_name: st_fts_k8.ftb.
+st_fts_k8.ftb|dedfe0fd65d0801d2d7a557f6d87d01fa1fe6d341494a565f28fa623d5144c79
+stm_fts_production_limits.csv|REQUIRED_LOCAL_ONLY

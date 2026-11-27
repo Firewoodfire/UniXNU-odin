@@ -1,0 +1,5 @@
+# 21H461 isolation run: only the five pre-MMU framebuffer checkpoints are active.
+# Keep XNU's own exception vectors, bootstrap maps and arm_init untouched.
+odin-early-entry-markers.patch
+# Do not enable odin-mmu-diagnostics.patch for this control: its 8796-era
+# hunks must be validated at their semantic anchors, not applied with fuzz.

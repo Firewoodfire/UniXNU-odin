@@ -1,0 +1,27 @@
+[[source]]
+name = "sm8350"
+kind = "soc"
+# Created by this port: no SM8350 SoC repository existed upstream, where only SM8550 has one.
+git = "https://github.com/qine233/UniXNU-sm8350-common"
+commit = "7fffe977373f39ed0d06e9fd4fbf56688704c7e1"
+# That repository is not public (the API answers 404 for it while every other repository
+# this owner has answers normally), so the pin is served from a local reconstruction:
+# soc.toml, dts/sm8350.dtsi, configs/ and patches/ - the four things tree.py reads from
+# a SoC source. See notes/menus.md for what was missing and how each piece was derived.
+local = "/build/soc-sm8350"
+
+# The board's storage driver is pinned here rather than left to the catalog's git source, which is
+# what docs/porting/device-repository.md says a device repository does ("Board driver submodules
+# belong to the device repository. sheng pins ShengUfs, ShengHidInput, ShengNovatekTouch and
+# ShengPreflight there"), and the pin keeps the catalog identity: the component stays ShengUfs, its
+# recipe stays build = ["build-arm-driver.py", "ShengUfs"], and the runtime identifiers the catalog
+# records - NativeUfs, NativeUfs.cpp, org.blu-sharky.NativeUfs - are preserved by the fork, as
+# docs/porting/migration.md requires ("Keep the source filenames, runtime classes, bundle IDs,
+# ... recorded in runtime_identifiers"). What differs is the contents of package/ufs: sheng's
+# GccUfs.h replaced with SM8350's values and 22 lines of NativeUfs.cpp at the SoC-bound sites.
+# Assembled, this directory becomes the tree's drivers/ShengUfs, so the reference recipe compiles
+# odin's constants with no board-specific flags of its own.
+[[source]]
+name = "ShengUfs"
+kind = "driver"
+local = "package/ufs"

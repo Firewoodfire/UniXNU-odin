@@ -1,0 +1,357 @@
+# Board description of the Xiaomi Mi MIX 4 (odin, SM8350), read by the unixnu build driver.
+#
+# Downstream codename is "odin" (not huanxian): MiCode/Xiaomi_Kernel_OpenSource README lists
+# "odin-r-oss | MIX 4 | Android R | LA.UM.9.14.r1-16700-LAHAINA.0".
+# Hardware facts and citations: FACTS.md. SoC feed: feeds.toml -> UniXNU-sm8350-common.
+# UEFI firmware: ../uefi-odin (Platforms/Xiaomi/odinPkg).
+#
+# First OS target is ipados-17.7.11-21H461: the only profile whose components declare support,
+# and the profile the existing SM8350 port (haydn) runs.
+# example was true while any board input was still a placeholder. It is false now because none is:
+# the memory map comes from this unit's own xbl_a dump, the userdata geometry from /sys/class/block
+# plus `fastboot getvar`, the root volume UUID from the APFS volume of the selected IPSW, and the
+# DSDT from the applied device tree of unit 11b5d7c3 - all cited in FACTS.md. The platform seed is
+# not a board fact and is never stored here: it is a per-run --unique-chip-id input.
+
+schema_version = 2
+
+[board]
+example = false
+name = "odin"
+soc = "SM8350"
+soc_source = "sm8350"
+os_profile = "ipados-17.7.11-21H461"
+description = "Xiaomi Mi MIX 4 (odin, Snapdragon 888+ / SM8350)"
+kit = "odin"
+
+# SoC-neutral implementations, plus ShengUfs with its source overridden below. The other
+# SM8550-scoped components (Adreno740, Sm8550Platform, ShengNovatekTouch, Ath12kWifi) are absent on
+# purpose: the odin touch controller is FocalTech over SPI, the Wi-Fi block is not WCN7850, and the
+# A740 GPU driver matches a7xx device-tree bindings this board does not publish - see the GPU area of
+# porting.toml and FACTS.md.
+# VerifiedRoot and VirtioMmioBlock are the compile inputs package/ufs/NativeUfs.cpp includes
+# (verified_root.h, and the block transport its read policy is written against); they are ShengUfs's
+# catalog dependencies, so they arrive here as dependencies rather than as board drivers.
+[components]
+# ShengUfs is selected under its catalog identity, and feeds.toml pins its source to this board's
+# own fork, so the reference recipe compiles odin's constants (docs/porting/ufs.md "Configuration":
+# the storage component is selected in the complete include array; docs/porting/drivers.md step 5:
+# the component ID goes in [components] include and its recipe runs from the catalog).
+# The archive that the kernel link reads is produced by the catalog recipe, not by this repository's
+# script: kernel.archive_plan() builds every component listed in [kernel] archives below, and
+# selection stops there - the kernel only force-loads it when CONFIG_XNU_NATIVE_UFS is set, and it is
+# not, so this changes what builds, not what boots.
+# RamBlock is the other half of storage and the same kind of measurement: docs/porting/drivers.md
+# lists the storage family as ShengUfs, RamBlock, VirtioMmioBlock and VerifiedRoot, and it is
+# drivers/RamBlock that calls the driver's weak-imported native_ufs_store_* exports - it sizes and
+# opens the Data store, so "the Data seed" is a selection plus --data-ramdisk rather than a number in
+# this file. Its archive builds (build/ram-block/libRamBlock.a, object audit passed) and the six
+# exports it asks for are exactly the six odin's storage archive defines; it links only under
+# XNU_NATIVE_RAM_BLOCK=1, which is not set.
+include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "XnuPrelink", "DarwinBoot",
+           "VerifiedRoot", "VirtioMmioBlock", "ShengUfs", "RamBlock"]
+
+[kernel]
+defconfig = "odin_defconfig"
+config_fragments = ["arch:configs/common.config", "soc:configs/sm8350.config", "os:configs/ipados.config"]
+patch_series = ["arch:patches/xnu/series", "soc:patches/xnu/series", "os:patches/xnu/series", "device:patches/xnu/series"]
+# Arrays replace inherited arrays, so this is profiles/arch/arm64/profile.toml's list verbatim with
+# the storage family appended in dependency order - and the reason it had to be written out here is a
+# refusal, not a preference: archive_plan() computes the components that need an entry from the
+# selection (any spec with a build at build_stage = "kernel") and stops with "[kernel] archives needs
+# component entries for: RamBlock, ShengUfs, VirtioMmioBlock" when a selected one has no position.
+# VirtioMmioBlock is in that list because it is ShengUfs's catalog dependency and dependencies are
+# resolved the same way; VerifiedRoot is not, because its spec is build_stage = "embedded" with no
+# build, so it contributes headers only.
+# That error was the first sign that selecting those three had never been carried through a kernel
+# build; the archived records' claim that an absent array meant "everything selected gets built" was
+# wrong, because the arch profile supplies the eight entries above and they are explicit.
+# The cost of restating the list is drift: if the arm64 profile later gains a recipe, odin's copy
+# would silently omit it, and nothing here catches that - only a build that fails to link an
+# expected archive does.
+archives = [
+  "build-corecrypto-14.py",
+  "build-corecrypto-14.py --namespace",
+  "component:ArmDTPlatform",
+  "component:ArmCpu",
+  "component:SoftwareAES",
+  "build-software-aes-bindings.py",
+  "build-mockfs-fixture.py",
+  "build-libpthread-kernel.py",
+  "component:VirtioMmioBlock",
+  "component:ShengUfs",
+  "component:RamBlock",
+]
+
+[device_tree]
+source = "device:dts/odin.dts"
+include_dirs = ["soc:dts"]
+
+[firmware]
+# The firmware step's eight board scripts. First odin's own overlay is installed into the checkout
+# (uefi-odin is the source of truth, and EDK II cannot read it as a WORKSPACE), then the order the
+# porting guide lists: fetch and verify the vendor archive, keep only the porting inputs, generate
+# Binaries/odin from the UEFI volume inside xbl_a, check the vendor inputs and the memory map,
+# re-verify the authored DSDT against this unit's own device tree, put the entry-argument HOB into the
+# checkout's SEC, then compile the boot image's device tree where [bootimg] dtb points. --require in
+# the DSDT step means a build machine without the review inputs fails.
+# docs/porting/packaging.md describes the first two; with [firmware.image] still unset they report the
+# local route instead of pretending an archive was verified: this unit's read-only dump in facts/
+# already matches every full-length digest in proprietary-files.txt, so both scripts skip and exit 0.
+# Pin the official archive in [firmware.image] and the same two commands download, MD5/SHA-256 verify,
+# extract and delete it, and the skip paths stop applying.
+# The SEC step is not one of the guide's either: [firmware] patches is applied to the edk2 checkout,
+# and the handoff UniXNURamDiskDxe reads lives in the Mu-Silicium checkout's own Silicon/Silicium tree,
+# so the patch is carried in uefi-odin/Resources/Patches and applied there. It is idempotent and fails
+# on a checkout whose SEC no longer matches, instead of building firmware that silently drops x0.
+preflight = ["scripts/sync-odin-uefi.py", "scripts/download-odin-firmware.py", "scripts/extract-odin-firmware.py --delete-archive", "scripts/import-odin-uefi.py", "scripts/check-odin-firmware.py", "scripts/check-odin-dsdt.py --require", "scripts/apply-odin-sec-patch.py", "scripts/build-odin-dtb.py"]
+config = "odin"
+dsc = "Platforms/Xiaomi/odinPkg/odin.dsc"
+fd = "Build/odinPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
+# The Mu-Silicium checkout that --uefi points at (docs/porting/uefi-firmware.md, "Mu-Silicium 布局").
+# Binaries is deliberately absent: odin is not in Project-Silicium/Device-Binaries, and this board's
+# vendor modules come from scripts/import-odin-uefi.py instead of a submodule.
+submodules = ["Common/Mu", "Common/Mu_OEM_Sample", "Silicium-ACPI", "Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl"]
+# firmware.py applies these to the **edk2** checkout (git -C edk2 apply, always reverted, preceded by
+# git apply --check), and this one belongs there: it patches ArmPkg/Drivers/ArmGicDxe/GicV3/ArmGicV3Dxe.c
+# in Mu_Basecore, where the file applies cleanly at the pinned 8f10084c. It masks a level interrupt that
+# has no registered handler after acknowledging it, because such a source re-fires immediately and
+# starves the CPU - the case this board is about to hit, since IPCC, GPIO and PMIC level interrupts all
+# come up before their drivers register. Carried in uefi-odin/Resources/MuPatches, sha256
+# 62d09395b43bd998b8f84da293ae0d7aba4aa1f27ec9c539ab89efdc1d24464e, byte-identical to the sibling SM8350
+# board's copy (uefi-sheng@66421cb). The earlier note here claimed no public copy existed; that was
+# checked against Mu-Silicium alone and is withdrawn.
+# Changes that belong to the Mu-Silicium checkout itself cannot ride here - see the seventh preflight
+# entry, scripts/apply-odin-sec-patch.py, for the SEC handoff.
+patches = ["Resources/MuPatches/Gic-Spurious.patch"]
+packages = ["{uefi}", "{uefi}/Platforms/Xiaomi", "{tree}/package", "{tree}/drivers/DarwinBoot", "{edk2}",
+            "{uefi}/Common/Mu", "{uefi}/Common/Mu_OEM_Sample", "{uefi}/Silicon/Qualcomm", "{uefi}/Silicon/Silicium",
+            "{uefi}/Silicium-ACPI", "{uefi}/Silicium-ACPI/Platforms/Xiaomi", "{uefi}/Silicium-ACPI/Silicon/Qualcomm"]
+
+[firmware.defines]
+DEVICE_MODEL = "odin"
+# Silicon/Silicium/SiliciumPkg/SiliciumPkg.dsc.inc:13 puts -D ENABLE_SECUREBOOT=$(ENABLE_SECUREBOOT)
+# into every CLANGPDB compile, so the define has to be supplied. Measured on the first odin build:
+# left unset, make reads the resulting bare "ENABLE_SECUREBOOT=" as an assignment prefix for the
+# recipe line, hoists it off the command line and leaves the -D dangling - clang then fails with
+# "no such file or directory: 'ENABLE_SECUREBOOT='" on the first module. 0 is what upstream's own
+# build_active_devices.sh defaults to (TARGET_ENABLE_SECUREBOOT=0, -s raises it) and the shared
+# include has a !if (ENABLE_SECUREBOOT) == 0 branch, which is what a first boot on an unmodified
+# vendor XBL needs: nothing in this FD's key database would be enrolled yet.
+ENABLE_SECUREBOOT = 0
+
+# [bootimg] dtb = "build/odin/odin.dtb"        # from the firmware preflight
+# docs/porting/packaging.md: the boot image's device tree is relative to the build tree and a
+# firmware preflight script builds it. scripts/build-odin-dtb.py writes exactly this path, and what
+# it writes is the vendor's own base SoC tree, sliced out of a vendor_boot image - not a tree this
+# port compiles. Measured on unit 11b5d7c3 on 2026-11-06: without qcom,msm-id the vendor ABL refuses
+# the handoff (No match found for Soc Dtb type), with it but without a /__symbols__ node it fails the
+# dtbo overlay step (ufdt apply overlay failed), and with the vendor base tree both pass and the boot
+# reaches Start EBS, which is the handoff into this port's firmware volume. dts/odin.dts stays the
+# source of the payload's hardware tree (unixnu/devicetree.py compiles it from [device_tree]).
+# bootimg.build() appends the blob after gzip(shim + firmware volume) and refuses anything whose
+# first four bytes are not the FDT magic.
+# This unit's own boot_a carries header_version 3 (the u32 at offset 40 of facts/boot_a.img,
+# sha256 e0c67f73...). Its kernel_addr, tags_addr and page_size words are zero or junk, which is
+# what header v3 does: the kernel, cmdline and page size live in vendor_boot, and the boot image
+# only carries the shim, the firmware volume and the DTB. So the base and offsets below come from
+# this port's own firmware layout, not from the stock header - and header_version 1 with an appended
+# base tree is what this ABL demonstrably boots (the three runs recorded in FACTS for 2026-11-06).
+
+[bootimg]
+dtb = "build/odin/odin.dtb"
+# Searched in order; the first that exists is used, so the digest-pinned official package wins over
+# a device dump when both are present. facts/ is Git-ignored and holds this unit's own read-only
+# dump, which is the route that works before [firmware.image] is pinned.
+dtb_sources = ["cache:vendor_boot.img", "device:facts/vendor_boot_a.bin"]
+dtb_identity = "facts/odin-fdt.dts"
+
+# Storage geometry measured on this unit, 2026-11-05. /sys/class/block/sda33 reports start 23740416
+# and size 471015384 in 512-byte sectors; the UFS LUN uses 4096-byte logical blocks, so both divide
+# by 8. `fastboot getvar partition-size:userdata` agrees exactly (0x38263FB000) and primary GPT
+# entry 61 carries the same first/last LBAs. These are absolute, so they only hold while this GPT
+# is unchanged; re-read them before any write after a repartition.
+[userdata]
+first_lba = 2967552
+last_lba = 61844474
+lba_bytes = 4096
+windows = [
+  { name = "OS", component = "OS" },
+  { name = "SystemOS", component = "Cryptex1,SystemOS", optional = true },
+]
+#
+# The kernel side is off too, and for the same reason: package/OdinUfsTransport.c proves the
+# transport, but upstream ShengUfs is SM8550-scoped (its GccUfs.h hardcodes that generation's branch
+# offsets and stream 0x60), so CONFIG_XNU_NATIVE_UFS stays unset until a SM8350 component carries
+# the two SMMU takeover behaviours in package/OdinUfsSmmu.c. native-ufs-root=1 joins kernel_args
+# at the same moment, never before.
+
+[payload]
+volume = "ODIN"
+# Measured on this unit, 2026-11-06, with three `fastboot boot` temp boots and nothing written to any
+# partition: 85020672 bytes sends and answers Booting OKAY, 202461184 bytes (a 192 MiB volume plus the
+# 1108 KiB of shim and firmware on top of it) dies mid-Booting, and `max-download-size` reads 805306368,
+# so the second number is not a download-buffer limit - the volume is too big for the partition it would
+# have to be flashed into, which is the same rule the sibling records state as "shrink size_mib to the
+# BOOT partition". 80 MiB holds this board's payload (kernel.macho is 51937280 bytes) with room, and
+# payload.build() refuses a volume smaller than its content, so an oversized claim cannot slip through.
+size_mib = 80
+loader = "firmware"
+title = "UniXNU"
+# This board has no accessible console during bring-up - the GENI debug UART named by the tree is on
+# internal pins, not USB, the recovery kernel is built without CONFIG_DEVMEM, and the panel cannot be
+# read from a host - so a stop has to announce itself some other way.
+# The two candidates do not fit in this kernel copy at the same time: with the stage 3 probe cave
+# claimed, the panic screen measures 0xa1f bytes at 0xfffffff0073f0620 while the shared padding ends
+# at 0xfffffff0073f0ff0, and patch-xnu-entry-probe.py refuses rather than half-covering it. Between a
+# panel nobody can read and a boot that comes back on its own and can be measured, the reset wins -
+# and reaching the probe site is itself the observation. To read the panel instead, set
+# panic_screen = true
+# 2026-11-28 01:2x: the kernel was rebuilt with two patches from chenmingjie1/UniXNU-odin, a MIX 4
+# port that reaches SpringBoard. odin-mmu-diagnostics maps the framebuffer's five 2 MiB blocks as
+# write-combine into empty L2 leaves, points the low exception vectors at a stackless handler that
+# paints ESR/FAR/SCTLR in hex, and dumps MIDR/MMFR0/MMFR1/TCR/SCTLR/TTBR0/TTBR1/MAIR on every boot.
+# odin-early-entry-markers paints six checkpoint bars before the MMU is on. Nothing else changed, so
+# the previous bits encoding and the CNTP NOP are withdrawn: this round has to show which of the two
+# mechanisms is actually driving the screen. Our own probes are switched off for the same reason: the
+# patcher looks for start.s bytes that moved when the kernel was rebuilt, and its screen would only
+# compete with the diagnostics this round is meant to read. and unset this delay, which is what the 2026-11-06 runs did, and hold the unit
+# ready to recover it by hand: with --no-reset a stop leaves the phone hung with no USB at all.
+# 2026-11-27: bisect point 15. Point 14 cleared the last thing inside arm_vm_init, so the panic is
+# not in its body at all. Point 13 proved arm_init never reaches serial_init (0xd70c), and the
+# disassembly of the 28 bytes in between shows only two calls:
+#
+#   0xd6f4  ldr  w8, [_debug_boot_arg]    ; non-zero because we boot with -v
+#   0xd704  bl   _patch_low_glo           ; lowGlo.lgStext = vm_kernel_stext
+#   0xd708  bl   _PE_consistent_debug_inherit
+#
+# That also explains why point 11 failed: it skipped patch_low_glo_static_region inside arm_vm_init,
+# but _patch_low_glo writes the same lowGlo structure afterwards, so the write still happened. This
+# run skips _patch_low_glo and keeps the serial_init marker, so a reset means that call was the
+# culprit and we are finally past it; no reset means _PE_consistent_debug_inherit is next.
+# 2026-11-27 (later): blind bisection retired. The same image stops at times 25 s apart, so "one NOP per
+# round" cannot localise the panic, and every site inside arm_vm_init was already cleared. The missing
+# piece was an output channel: odin selects neither GopFramebuffer nor NativeLegacyDisplay, so vinfo stays
+# zero and the panic screen had nothing to draw on. It now maps the boot frame buffer itself through
+# ml_map_high_window(), which only edits page tables - no kernel_map, no allocator - and so works before
+# either exists, then cleans the drawing out of the cache because the panel reads DRAM. delay 0 selects
+# --no-reset: the message stays on the panel to be photographed.
+#
+# 2026-11-27 (bisect resumed, with the timing channel the first attempt lacked):
+# The note above claiming point 14 cleared arm_vm_init's body does not hold. --reset-after can only
+# land on a CALL, and arm_vm_init's tail between its last _pmap_init_pte_page and its return has no
+# calls, so that stretch was never probed. The gate decides it instead: lgStaticAddr is written by
+# the first store of _patch_low_glo_static_region, it is still zero at panic time, and that call is
+# the last-but-one thing arm_vm_init does. So the panic IS inside arm_vm_init, ahead of its tail.
+# _patch_low_glo and _PE_consistent_debug_inherit, the two calls after it returns, are both provably
+# harmless: the first is five instructions storing one global, and the second returns -1 on the
+# first property it wants because devicetree.py synthesises /chosen from a fixed table that has no
+# consistent-debug-root, so it never even reaches the ml_map_high_window that would panic.
+#
+# The two kinds of round are told apart by the clock, which is the only output a stop can produce
+# here: a probe site reboots entry_probe_reset_delay seconds after it is reached, a panic reboots
+# two minutes after it fires (stall_then_reset in xnu-panic-screen.c), and panic_fb is empty so the
+# screen never touches the frame buffer at all. No reset probe is placed in these rounds - reaching
+# the site is the observation, and a self-reset means the phone comes back on its own.
+panic_screen = false
+panic_fb = "0xEA600000:1080:2400:4320"
+# The last round proved the screen runs and that its writes reach the panel - the display changed,
+# which nothing else in this kernel can do - but what it drew was stripes and displaced bands, and
+# then it stopped without rebooting. So the write path is open and the geometry is not. This round
+# draws nothing but two half-screen colours and reboots after 120 s: it separates a wrong stride from
+# a wrong base from a write that only lands in a cache, and it cannot hang the way the font and the
+# clearing loop did.
+
+# The frame buffer's own first page: the one address the entry code is known to be able
+# to write, since the stage 1 bar painted here. Row 0 only, which no blanking touches.
+# 2026-11-27 (evening): the frame buffer work is retired until the stop is located, because it was
+# all built on a premise that has now been measured false. A body that only waits 90 s and reboots,
+# touching no memory at all, ran for forty-eight minutes without rebooting: _panic is never reached,
+# so nothing here is a panic, and every earlier reset time was something else. What is left is a
+# silent stop, and the one structural candidate is index 55 of arm_vm_init's call sequence,
+# _set_mmu_ttb, whose msr TTBR0_EL1 replaces the loader's identity map with the kernel's own tables.
+# An unmapped fetch or data access there has no vector to land in, so it hangs exactly like this.
+# The bisect, 2026-11-27 evening. Every entry is the reset time measured from the fastboot send, with
+# the probe rebooting six seconds after it is reached, so a reached site reads about 460 s:
+#
+#   after _set_mmu_ttb              460.6 s   reached
+#   after _arm_auxkc_init           461.1 s   reached
+#   after _pmap_bootstrap           459.8 s   reached (an older note said it was not)
+#   after _patch_low_glo_static_region 460.6 s reached (same: lgStaticAddr is published)
+#   after _arm_vm_init, in _arm_init 461.1 s   reached, so the whole body returns
+#
+# So arm_vm_init is cleared end to end, tail included, and the stop is in _arm_init after it. Note that
+# the tail could not have been probed from inside: function_range ends a function at the next symbol,
+# and the next symbol after _arm_vm_init is _kernel_text_contains at 0x740d858 while the body runs on
+# past it, so probing the caller is the only way to close the function.
+#
+# The probe after _serial_init rebooted at 460.5 s, so _patch_low_glo, _PE_consistent_debug_inherit and
+# _serial_init all complete - the UART theory is dead, and so is the old note that said this call was
+# never reached. The next calls are _kernel_startup_initialize_upto, a run of kprintf and
+# PE_parse_boot_argn, switch_to_serial_console, PE_create_console, PE_init_printf, cpu_machine_idle_init,
+# PE_init_platform, ml_map_cpu_pio, cpu_timebase_init, kptimer_curcpu_up, PE_init_cpu, fiq_context_init,
+# three SecureDT calls that walk the forged device tree, early_random, and then _machine_startup. Probing
+# after _machine_startup is the widest step available: a reset clears twenty-three calls in one round and
+# puts the stop past platform initialisation; silence sends the search inside _machine_startup, which is
+# where a forged tree would bite if the SecureDT walks did not already.
+no_entry_bars = true
+# The control round settled the measurement channel, and it settled it against the probe. With no
+# stage 4 and no stage 3 in the image at all, the phone still rebooted 460.3 s after the send, so the
+# reboot came from the panic screen's ninety-second stall - the kernel panics at about 370 s. Every
+# probe round before this one read the same 460 s for exactly that reason: the cave never ran, because
+# the kernel never reached the call sites it was hung on, and the constant clock was the panicking
+# kernel, not the probe.
+#
+# That also means the panic happens before the first site ever probed, _set_mmu_ttb in arm_vm_init -
+# which is the good news this whole detour bought: at panic time the loader's identity map over the
+# frame buffer is still installed, because the store that replaces it has not run yet. So the screen
+# needs no table, no physmap and no ml_io_map: it clears EPD0 in TCR_EL1 and writes straight to
+# 0xEA600000. This round removes the wait-only probe body and lets the screen draw the panic message,
+# which is the first chance this project has had to read one off the panel.
+#
+# Delay-discrimination round: the probe's wait is 60 s instead of 6, and the two readings above predict
+# different clocks. If the reboot moves to ~514 s the stage 4 cave is what reboots the phone, every
+# site the probe was pointed at really is reached, and the constant 460 s means the kernel enters at
+# about 454 s and runs everything up to _machine_startup inside a second. If the reboot stays at ~460 s
+# the cave is not the reset source at all, the panic screen's 90 s stall is, the kernel panics at about
+# 370 s, and the "reached" readings in the list above are meaningless.
+#
+# Control round. Every probe round so far rebooted at 459.8-462 s no matter which call site carried
+# the probe, which cannot be the probe's own six-second wait - a site near kernel entry and a site
+# eight hundred instructions later would differ by that much at least. Two readings survive:
+# either the probe fires at a fixed time for its own reasons, or the kernel panics at a fixed point
+# and the panic screen's 90 s stall accounts for the number. The second is testable without a probe
+# at all: with no stage 4 and no stage 3, the panic screen is the only thing left that can reset the
+# phone, so a reboot at ~460 s means a panic at ~370 s, and silence means the probe rounds' resets
+# are the probe's doing and every "reached" conclusion above has to be re-derived.
+
+
+
+
+kernel_args = ["-v", "serial=3"]
+
+[package]
+unixnu = "../UniXNU"
+
+[package.defconfig]
+"ipados-17.7.11-21H461" = "odin_defconfig"
+
+[payload.adt]
+# Must match the ADT identity of the selected OS profile; confirm with ./unixnu status --json.
+chip_id = "207"
+# Platform seed: supply through --unique-chip-id, never commit it.
+unique_chip_id = "required"
+# Root selection needs the APFS root volume UUID of the OS image inside the selected IPSW
+# (docs/guide/userdata.md step 3). Read from the IPSW on macOS, not from the device. This value is
+# the single APFS volume of `044-76040-038.dmg` in iPad_Pro_HFR_17.7.11_21H461_Restore.ipsw:
+# DawnUpdate21H461.J120J121J207J208OS, role System, as printed by `diskutil apfs list disk23`.
+root_match_volume_uuid = "04769D26-2CA0-4825-B443-E2E5F88300F2"
+
+# /chosen has to carry a 48-byte boot-manifest-hash: launchd's first mount phase runs
+# `mount -P 1`, and without that property it exits 66 ("failed to get boot-manifest-hash") - the
+# sibling SM7475 port reached exactly that stop and named the same fix. The bytes are the SHA-384
+# of "OdinBringup.BootSet.v1\0": an opaque bring-up identity so the boot can be advanced past a
+# wall that is about the property's presence, not a device attestation. The real path is
+# CONFIG_XNU_OWNER_BOOT_MANIFEST with the verified-root bundle, which replaces this value.
+[adt.chosen.bytes]
+boot-manifest-hash = "97fcf2ec1afa85be3bcba20cdc84f6a07856a9060c9820db830fa6478da2b96317dfffea6629864683cc2fbfeedc4a73"

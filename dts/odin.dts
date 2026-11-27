@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Xiaomi Mi MIX 4 board description (downstream codename "odin", SM8350 / "lahaina").
+//
+// Identity quoted from Inkypen79/kernel_xiaomi_odin@lineage-23.2:
+//   odin-sm8350-overlay.dts:7-10  model "Odin based on Qualcomm Technologies, Inc SM8350"
+//                                 compatible "qcom,lahaina-mtp","qcom,lahaina","qcom,mtp"
+//                                 qcom,board-id = <0x10008 0>; xiaomi,board-id = <0x7 0>
+// Xiaomi built odin on the MTP reference base, which keeps the platform-id problem mild.
+// The fixed reserved-memory regions come from sm8350.dtsi, as they do in the vendor tree.
+//
+// qcom,msm-id is not decoration. The vendor ABL scans the DTB appended to the boot image for a
+// SoC-level device tree and refuses the handoff without one: with only the two lines above this
+// unit answered `No match found for Soc Dtb type` / `Error: Appended Soc Device Tree blob not
+// found` and went back to fastboot, so the shim was never entered. The list below is this unit's
+// own applied tree (facts/odin-fdt.dts:6), so it matches by construction rather than by guess.
+
+/dts-v1/;
+/include/ "sm8350.dtsi"
+
+/ {
+    model = "Odin based on Qualcomm Technologies, Inc SM8350";
+    compatible = "xiaomi,odin", "qcom,lahaina-mtp", "qcom,lahaina", "qcom,mtp";
+    qcom,msm-id = <0x19f 0x20001 0x1c8 0x20001 0x1f5 0x20001>;
+    qcom,board-id = <0x10008 0>;
+    xiaomi,board-id = <0x7 0>;
+
+    // Measured on unit 11b5d7c3, from the vendor UEFI's own boot log on the logfs volume:
+    //   Rank 0 size = 8192 MB, Rank 1 size = 0 MB
+    //   Total Installed RAM : 8192 MB (0x0200000000)
+    //   Total Available RAM : 8087 MB (0x01F9700000), as 0x80000000 + 0x39700000 and
+    //   0xC0000000 + 0x1C0000000 - so DRAM ends at 0x280000000 and the 105 MB the first gap
+    //   loses is XBL's own reservation, not missing memory. The 8 GiB below is the installed
+    //   size; this unit is not the 12 GB SKU.
+    memory@80000000 {
+        device_type = "memory";
+        reg = <0 0x80000000 0x2 0x0>;
+    };
+};
+
+// Kryo 680 clusters, from qcom,freq-domain on lahaina.dtsi:69-207:
+// cpu0-3 domain 0 (1.8 GHz), cpu4-6 domain 1 (2.42 GHz), cpu7 domain 2 (2.995 GHz prime).
+&cpu0 { unixnu,cluster-type = "E"; };
+&cpu1 { unixnu,cluster-type = "E"; };
+&cpu2 { unixnu,cluster-type = "E"; };
+&cpu3 { unixnu,cluster-type = "E"; };
+&cpu4 { unixnu,cluster-type = "P"; };
+&cpu5 { unixnu,cluster-type = "P"; };
+&cpu6 { unixnu,cluster-type = "P"; };
+&cpu7 { unixnu,cluster-type = "P"; };
+
+// Enabled one subsystem at a time as its driver lands; see the porting record areas.
+&gic { status = "okay"; };
+
+// Panel facts quoted for the display driver, kept as comments until then. Note the real
+// geometry is 1080x2400 (display/dsi-panel-k8-42-02-0a-dsc-cmd.dtsi timing@0), not the
+// 2560x1080 the marketing sheet implies:
+//   name       "xiaomi 42 02 0a cmd mode dsc dsi panel", panel-type dsi_cmd_mode, bpp 24
+//   60 Hz      1080x2400 hfp 40 hbp 20 hsync 10 vbp 2000 vfp 2704 vsync 2 clk 1100000000
+//   90 Hz      vbp 1000 vfp 1336 ; 120 Hz vbp 500 vfp 652
+//   backlight  bl_ctrl_dcs, bl-min 2, bl-max 4095, brightness-init-level 100
+//              (odin: xiaomi-sm8350-common.dtsi:282-286) and bl-inverted-dbv plus
+//              bl-update-flag "delay_until_first_frame" (panel dtsi:39-40): the level is written
+//              raw as a 16-bit DCS 0x51 parameter with its bytes exchanged, and the first change
+//              waits for a queued frame. See package/OdinDisplayBacklight.h.
+//   TE / reset <&tlmm 82 0> / <&tlmm 24 0>
+//   supplies   vddio display_prim_vddi (gpio 42), vddd display_prim_vddd (gpio 83),
+//              avdd L13C (odin-sm8350.dtsi:410-415), amoled ECM ab@f900 / ibb@f800
+//   topology   <1 1 1>; phy-timings [00 24 0A 0A 1A 19 09 0A 09 02 04 00 1E 0F]
+//   dsi1       disabled on odin (odin-sm8350.dtsi:425-427)
+
+// Touch: FocalTech fts@0 on &qupv3_se11_spi, compatible "st,spi", reg <0x0>,
+// irq <&tlmm 23 0x2008>, reset <&tlmm 22>, vdd L2C, avdd touch_avddsource_vreg (gpio 132),
+// spi-max-frequency 7000000 (odin-sm8350.dtsi:81-112). No SM8350 touch driver exists yet;
+// the catalog's Novatek component does not match this controller.
+
+// Hall switch: hall_key on <&tlmm 80 GPIO_ACTIVE_LOW> (odin-sm8350.dtsi:12-19).
+// Fingerprint: goodix,fingerprint reset <&tlmm 39>, irq <&tlmm 38> — out of scope.
+
+// Wi-Fi: qcom,cnss-qca6490 on pcie0 (WLAN enable gpio 64, BT enable 65, sw-ctrl 153,
+// rc-num 0). odin disables pcie1 (odin-sm8350.dtsi:708-714); xiaomi-sm8350-common.dtsi:204
+// enables wil6210 under that disabled port, a contradiction left unexplored.

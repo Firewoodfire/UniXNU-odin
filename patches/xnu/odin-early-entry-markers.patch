@@ -1,0 +1,167 @@
+diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
+index 7187c15..eb2f668 100644
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -343,10 +343,15 @@ arm_setup_pre_sign(void)
+  */
+ 
+ __startup_func
++/* ODIN_C_ENTRY: checkpoint drawn from C once the MMU is enabled. */
++extern void odin_c_entry(boot_args *);
++
+ void
+ arm_init(
+ 	boot_args       *args)
+ {
++	odin_c_entry(args);
++
+ 	unsigned int    maxmem;
+ 	uint32_t        memsize;
+ 	uint64_t        xmaxmem;
+diff --git a/osfmk/arm64/start.s b/osfmk/arm64/start.s
+index bca4c7c..44573d5 100644
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -462,10 +462,48 @@ start_cpu:
+  */
+ 	.align 2
+ 	.globl EXT(start_first_cpu)
++
++// ODIN_KERNEL_ENTRY_MARK: diagnostic stores before MMU enable only.
++// x0 or x20 points at boot_args. x9-x15 are scratch at these checkpoints.
++.macro odin_kernel_mark args, index, lo, hi
++ MOV64 x9, 0xea600000
++ mov x10, #4320
++ //
++ //
++ //
++ mov x11, #64
++ //
++ //
++ mov w12, #\lo
++ movk w12, #\hi, lsl #16
++ add x13, x9, #((4 + \index) * 256)
++ mov x11, #64
++91:
++ mov x14, x13
++ mov x15, #32
++92:
++ stp w12, w12, [x14], #8
++ subs x15, x15, #1
++ b.ne 92b
++ add x13, x13, x10
++ subs x11, x11, #1
++ b.ne 91b
++ dsb sy
++90:
++.endm
++
+ LEXT(start_first_cpu)
++	.globl EXT(odin_entry_mark0)
++LEXT(odin_entry_mark0)
++	odin_kernel_mark x0, 0, 0, 0xffff
++
+ 
+ 	// Unlock the core for debugging
+ 	msr		OSLAR_EL1, xzr
++	.globl EXT(odin_entry_mark1)
++LEXT(odin_entry_mark1)
++	odin_kernel_mark x0, 1, 0x00ff, 0xffff
++
+ 	msr		DAIFSet, #(DAIFSC_ALL)				// Disable all interrupts
+ 
+ 	mov		x20, x0
+@@ -569,6 +607,10 @@ Linvalidate_bootstrap:							// do {
+ 	add		x0, x0, x1							// base is kernel link address + slide
+ 
+ Lkernelcache_base_found:
++	.globl EXT(odin_entry_mark2)
++LEXT(odin_entry_mark2)
++	odin_kernel_mark x20, 2, 0x00ff, 0xff00
++
+ 	/*
+ 	 * Adjust physical and virtual base addresses to account for physical
+ 	 * memory preceeding xnu Mach-O header
+@@ -623,6 +665,48 @@ Lbootstrap_tables_exhausted:
+ 	// the early debugger rather than corrupting memory or forging a map.
+ 	b Lbootstrap_tables_exhausted
+ Lbootstrap_tables_ready:
++	.globl EXT(odin_entry_mark3)
++LEXT(odin_entry_mark3)
++	odin_kernel_mark x20, 3, 0x8000, 0xffff
++
++	// ODIN_FB_IDENTITY: the V=P bootstrap map begins at the kernel load address
++	// and covers only memSize, so the panel at 0xEA600000 lies outside it. Give
++	// that L1 slot its own L2 page from the same pool and map the five 2 MiB
++	// blocks as Normal Non-Cacheable, so a checkpoint drawn after SCTLR_EL1.M
++	// still reaches DRAM while the caches are on. Any surprise leaves the map
++	// untouched instead of faulting later.
++	movz	x9, #0xEA60, lsl #16
++	and	x10, x9, #(ARM_TT_L1_INDEX_MASK)
++	lsr	x10, x10, #(ARM_TT_L1_SHIFT)
++	ldr	x11, [x25, x10, lsl #3]
++	cbnz	x11, 7f
++	add	x12, x2, PGBYTES
++	add	x13, x25, #(BOOTSTRAP_TABLE_BYTES >> 12), lsl #12
++	cmp	x12, x13
++	b.hs	7f
++	mov	x14, x12
++	mov	x15, #(TTE_PGENTRIES)
++6:	str	xzr, [x14], #8
++	subs	x15, x15, #1
++	b.ne	6b
++	sub	x14, x14, #(TTE_PGENTRIES * 8)
++	orr	x11, x14, #(ARM_TTE_TYPE_TABLE | ARM_TTE_VALID)
++	str	x11, [x25, x10, lsl #3]
++	mov	x2, x12
++	and	x10, x9, #(ARM_TT_L2_INDEX_MASK)
++	lsr	x10, x10, #(ARM_TT_L2_SHIFT)
++	add	x14, x14, x10, lsl #3
++	movz	x16, #1
++	orr	x16, x16, #(ARM_TTE_BLOCK_SH(SH_OUTER_MEMORY))
++	orr	x16, x16, #(ARM_TTE_BLOCK_AF)
++	orr	x16, x16, #(ARM_TTE_BLOCK_ATTRINDX(CACHE_ATTRINDX_WRITECOMB))
++	mov	x17, #5
++5:	orr	x15, x9, x16
++	str	x15, [x14], #8
++	add	x9, x9, #(1 << ARM_TT_L2_SHIFT)
++	subs	x17, x17, #1
++	b.ne	5b
++7:
+ 	/* Ensure TTEs are visible */
+ 	dsb		ish
+ 
+@@ -761,10 +845,17 @@ common_start:
+ 	PAC_INIT_KEY_STATE tmp=x0, tmp2=x1
+ #endif /* HAS_APPLE_PAC */
+ 
++	.globl EXT(odin_entry_mark4)
++LEXT(odin_entry_mark4)
++	odin_kernel_mark x20, 4, 0x8080, 0xff80
+ 	// Enable caches, MMU, ROP and JOP
+ 	MOV64   x0, SCTLR_EL1_DEFAULT
+ 	MSR_SCTLR_EL1_X0
+ 	isb		sy
++	// First checkpoint reached only if the write above kept executing.
++	.globl EXT(odin_entry_mark5)
++LEXT(odin_entry_mark5)
++	odin_kernel_mark x0, 5, 0xffff, 0x00ff
+ 
+ #if !VMAPPLE
+ 	MOV64   x1, SCTLR_EL1_DEFAULT
+@@ -833,6 +924,15 @@ common_start:
+ 	// Return to arm_init()
+ 	ret
+ 
++	// ODIN_C_ENTRY: called from arm_init(), so reaching it means C code ran with
++	// the MMU on. The frame buffer address resolves through the V=P map above.
++	.align 2
++	.globl EXT(odin_c_entry)
++LEXT(odin_c_entry)
++	odin_kernel_mark x0, 6, 0xffff, 0xffff
++	ret
++
++
+ Ltrampoline:
+ 	// Load VA of the trampoline
+ 	adrp	x0, arm_init_tramp@page
