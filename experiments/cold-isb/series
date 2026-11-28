@@ -1,0 +1,2 @@
+# Opt in only in a disposable board copy, AFTER device:patches/xnu/series.
+odin-cold-isb.patch

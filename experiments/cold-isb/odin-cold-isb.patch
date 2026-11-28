@@ -1,0 +1,109 @@
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -669,6 +669,50 @@
+ LEXT(odin_entry_mark3)
+ 	odin_kernel_mark x20, 3, 0x8000, 0xffff
+ 
++#if ARM_PGSHIFT != 12 || ARM_TT_L2_SHIFT != 21 || CACHE_ATTRINDX_WRITECOMB != 1 || MAIR_WRITECOMB != 0x44
++#error odin cold-isb requires the 21H461 4K Normal-NC layout
++#endif
++	// The native allocator has completed BOTH mappings. x25 and x25+4K
++	// are the two roots. The first V=P L2 is x25+8K; x2 is the LAST
++	// allocated page, not one-past. Do not allocate or replace any table.
++	.globl EXT(odin_cold_map)
++LEXT(odin_cold_map)
++	cbnz	x21, Lodin_cold_park
++	lsr	x9, x23, #30
++	cmp	x9, #3
++	b.ne	Lodin_cold_park
++	tst	x25, #0xfff
++	b.ne	Lodin_cold_park
++	tst	x2, #0xfff
++	b.ne	Lodin_cold_park
++	adds	x9, x25, #(BOOTSTRAP_TABLE_BYTES >> 12), lsl #12
++	b.cs	Lodin_cold_park
++	cmp	x2, x9
++	b.hs	Lodin_cold_park
++	add	x10, x25, #2, lsl #12
++	cmp	x10, x2
++	b.hi	Lodin_cold_park
++	ldr	x11, [x25, #24]
++	orr	x12, x10, #3
++	cmp	x11, x12
++	b.ne	Lodin_cold_park
++	// Require the original identity block for the adjusted header PA,
++	// not merely a valid-looking pointer into either table pool.
++	ubfx	x11, x23, #21, #9
++	ldr	x11, [x10, x11, lsl #3]
++	and	x12, x23, #(ARM_TTE_BLOCK_L2_MASK)
++	mov	x13, #(ARM_TTE_BOOT_BLOCK)
++	orr	x12, x12, x13
++	cmp	x11, x12
++	b.ne	Lodin_cold_park
++	ldr	x11, [x10, #0xa98]
++	cbnz	x11, Lodin_cold_park
++	// L2[0x153]: identity 2 MiB block at 0xea600000, EL1 RW, AF,
++	// Outer Shareable, PXN+UXN, AttrIndx 1 (Normal NC). No cache ops
++	// on the display. The native DSB/TTBR/MAIR/TLBI sequence follows.
++	MOV64	x12, 0x00600000ea600605
++	str	x12, [x10, #0xa98]
++
+ 	/* Ensure TTEs are visible */
+ 	dsb		ish
+ 
+@@ -814,6 +858,55 @@
+ 	MOV64   x0, SCTLR_EL1_DEFAULT
+ 	MSR_SCTLR_EL1_X0
+ 	isb		sy
++
++	// Warm entry needs its native x0 and LR; the bypass changes neither.
++	.globl EXT(odin_cold_post)
++LEXT(odin_cold_post)
++	cbnz	x21, Lodin_warm_continue
++	mrs	x9, SCTLR_EL1
++	tbz	x9, #0, Lodin_cold_park
++	mrs	x9, MAIR_EL1
++	ubfx	x9, x9, #8, #8
++	cmp	x9, #0x44
++	b.ne	Lodin_cold_park
++	// Check the first byte, each intervening 4 KiB page, and the last
++	// byte BEFORE the first store. A 4 KiB translation applies the
++	// low 12 VA bits unchanged. AT checks EL1 write access, not just read.
++	MOV64	x9, 0xea600900
++	MOV64	x10, 0xea64311f
++	and	x14, x10, #-4096
++Lodin_at_page:
++	at	s1e1w, x9
++	isb
++	mrs	x11, PAR_EL1
++	tbnz	x11, #0, Lodin_cold_park
++	ubfx	x12, x11, #12, #40
++	lsr	x13, x9, #12
++	cmp	x12, x13
++	b.ne	Lodin_cold_park
++	lsr	x12, x11, #56
++	cmp	x12, #0x44
++	b.ne	Lodin_cold_park
++	ubfx	x12, x11, #7, #2
++	cmp	x12, #2
++	b.ne	Lodin_cold_park
++	cmp	x9, x10
++	b.eq	Lodin_draw
++	and	x9, x9, #-4096
++	add	x9, x9, #1, lsl #12
++	cmp	x9, x14
++	csel	x9, x10, x9, eq
++	b	Lodin_at_page
++	.globl EXT(odin_entry_mark5)
++LEXT(odin_entry_mark5)
++Lodin_draw:
++	odin_kernel_mark x20, 5, 0xffff, 0xff00
++	// Both cold outcomes stop here. A missing cyan square is inconclusive.
++	.globl EXT(odin_cold_park)
++LEXT(odin_cold_park)
++Lodin_cold_park:
++	b	Lodin_cold_park
++Lodin_warm_continue:
+ 
+ #if !VMAPPLE
+ 	MOV64   x1, SCTLR_EL1_DEFAULT

@@ -1,6 +1,6 @@
 # UniXNU-odin
 
-小米 MIX 4（`odin`，SM8350-AC / 骁龙 888+）的 UniXNU 实验性移植。本仓目标是 iPadOS 17.7.11（`21H461`，arm64e）。
+小米 MIX 4（`odin`，SM8350-AC / 骁龙 888+）的 UniXNU 实验性移植。本仓目标是 iPadOS 17.7.11（`21H461`，arm64；实测对照 Mach-O 的 CPU subtype 为 0，不是 arm64e）。
 
 ## 来源与致谢
 
@@ -8,7 +8,7 @@
 - **启动诊断**沿用 [chenmingjie1/UniXNU-odin 的早期色块与 MMU 诊断补丁](https://github.com/chenmingjie1/UniXNU-odin/tree/b6e4bf9c43957d8b8dcd56dba3e63e4bb34bee80/patches/xnu)。感谢作者公开同机型的调试方法及[实机结果](https://github.com/chenmingjie1/UniXNU-odin/blob/b6e4bf9c43957d8b8dcd56dba3e63e4bb34bee80/README.md)：SpringBoard 与 ST 触摸是其 **iOS 16.5（20F66）** 的成绩，不是本仓 21H461 的结果。
 - **固件与构建**依赖 [qine233/uefi-odin](https://github.com/qine233/uefi-odin/tree/be458d2b4a5db991209eb81e1d10b3db9d08d7d2) 的 odin 平台包、[Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) 的固件框架、[UniXNU](https://github.com/UniXNU/UniXNU) 的移植工具和 [Apple XNU](https://github.com/apple-oss-distributions/xnu/tree/xnu-10063.141.1) 内核。各组件的许可分别列在[下文](#组件与许可)。
 
-**本仓实机进度（2026-11-28）：确认到灰色 `mark4`，尚未验证 XNU 打开 MMU。** 本仓把上游探针适配到 21H461，并核对启动镜像里实际装入的内核。04:22 的一次性启动中，操作者报告的第五个色块与照片相符；它位于启动页表构造之后、写 `SCTLR_EL1` 之前。这个位置是已到达的下限，不是已知故障点。后续 post-MMU 候选未通过主机核查，未发往设备；`arm_init`、根卷挂载、用户态也未获验证。镜像与照片的 SHA-256、指令位置和撤回原因见[21H461 入口核查](docs/21h461-entry-review.md)。
+**本仓实机进度（2026-11-28）：确认到灰色 `mark4`，尚未验证 XNU 打开 MMU。** 本仓把上游探针适配到 21H461，并核对启动镜像里实际装入的内核。04:22 的一次性启动中，操作者报告的第五个色块与照片相符；它位于启动页表构造之后、写 `SCTLR_EL1` 之前。这个位置是已到达的下限，不是已知故障点。旧候选 `031e6877…` 未通过主机核查，从未发往设备；`arm_init`、根卷挂载和用户态都未获验证。[21H461 入口核查](docs/21h461-entry-review.md)记录了对照镜像、照片及撤回原因。新的[冷启动 post-ISB 单点实验](experiments/cold-isb/README.md)保持默认五格清单不变，只测试原生 `ISB` 之后的青格。08:33 的一次临时启动收到 `Booting OKAY`，未刷分区；尚无这一次的独立屏幕记录。
 
 | 文档 | 内容 |
 | --- | --- |
