@@ -8,10 +8,13 @@
 - **启动诊断**沿用 [chenmingjie1/UniXNU-odin 的早期色块与 MMU 诊断补丁](https://github.com/chenmingjie1/UniXNU-odin/tree/b6e4bf9c43957d8b8dcd56dba3e63e4bb34bee80/patches/xnu)。感谢作者公开同机型的调试方法及[实机结果](https://github.com/chenmingjie1/UniXNU-odin/blob/b6e4bf9c43957d8b8dcd56dba3e63e4bb34bee80/README.md)：SpringBoard 与 ST 触摸是其 **iOS 16.5（20F66）** 的成绩，不是本仓 21H461 的结果。
 - **固件与构建**依赖 [qine233/uefi-odin](https://github.com/qine233/uefi-odin/tree/be458d2b4a5db991209eb81e1d10b3db9d08d7d2) 的 odin 平台包、[Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) 的固件框架、[UniXNU](https://github.com/UniXNU/UniXNU) 的移植工具和 [Apple XNU](https://github.com/apple-oss-distributions/xnu/tree/xnu-10063.141.1) 内核。各组件的许可分别列在[下文](#组件与许可)。
 
-**本仓实机进度（2026-11-28）：21H461 的 XNU 首核已越过原生 `MSR SCTLR_EL1,x0; ISB`，画出青色第六格 `mark5`。** 04:22 的[五格对照](docs/21h461-entry-review.md)只确认到写 `SCTLR_EL1` 前的灰格；08:33 的[单次临时启动与照片核查](experiments/cold-isb/README.md)把下限推进到 MMU 开启状态下的实际写屏。宽绿色横条和屏上的寄存器文字是加载器输出，不是这个结论的依据。实验画完主动停住，没有测试 `arm_init`、根卷或用户态；默认五格配置未变。
+**本仓实机进度（2026-11-28）：21H461 的 XNU 首核已越过原生 `MSR SCTLR_EL1,x0; ISB`，画出青色第六格 `mark5`。** 04:22 的[五格对照](docs/21h461-entry-review.md)只确认到写 `SCTLR_EL1` 前的灰格；08:33 的[单次临时启动与照片核查](experiments/cold-isb/README.md)把下限推进到 MMU 开启状态下的实际写屏。宽绿色横条和屏上的寄存器文字是加载器输出，不是这个结论的依据。六格镜像在青格之后主动停住。
+
+**下一检查点已在主机验收，尚未上机。** [首核 C 入口实验](experiments/arm-init/README.md)已从最终镜像及待发送副本读回同一 XNU，确认黄色写指令在真正的 `arm_init` 内。首次只读 `fastboot devices` 枚举超时，目标身份未确认；本轮发送 **0 次**，无刷写、无重试。黄色第七格、根卷和用户态均未获得实机证据；默认五格配置未变。
 
 | 文档 | 内容 |
 | --- | --- |
+| [首核 `arm_init` 诊断](experiments/arm-init/README.md) | 青格之后的原生 `ret` 与 C 函数内黄色第七格；分开记录主机、传输和面板证据 |
 | [docs/bringup-zh.md](docs/bringup-zh.md) | 实机准备、无人值守采集、首启与回滚 |
 | [FACTS.md](FACTS.md) | 硬件事实、引用来源、推导与仍未取回的输入 |
 | [porting.toml](porting.toml) | 13 个结构化移植领域与证据 |

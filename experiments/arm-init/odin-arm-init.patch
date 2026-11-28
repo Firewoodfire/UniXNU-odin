@@ -1,0 +1,93 @@
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -901,7 +901,8 @@
+ LEXT(odin_entry_mark5)
+ Lodin_draw:
+ 	odin_kernel_mark x20, 5, 0xffff, 0xff00
+-	// Both cold outcomes stop here. A missing cyan square is inconclusive.
++	// Only successful cyan completion passes the rejection self-loop.
++	b	Lodin_warm_continue
+ 	.globl EXT(odin_cold_park)
+ LEXT(odin_cold_park)
+ Lodin_cold_park:
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -347,6 +347,78 @@
+ arm_init(
+ 	boot_args       *args)
+ {
++	/*
++	 * odin/21H461 single checkpoint in the real boot-CPU C routine.
++	 * The six-marker prerequisite checks the 4K/Normal-NC build layout.
++	 * Recheck stage-1 EL1 write translation here, not at the handoff:
++	 * first byte 0xea600a00, every intervening page, last byte 0xea64321f.
++	 * If stage 2 is active the identity result is an IPA, not a bus PA.
++	 * arm_init is cold. Global asm labels create separate ld64 atoms;
++	 * cold sorting can move them away from the native prologue. Use only
++	 * numeric labels. Only the checked yellow rectangle is written here.
++	 */
++#if !defined(__arm64__)
++#error odin arm-init checkpoint requires arm64
++#endif
++	__asm__ volatile (
++	    "mrs x9, SCTLR_EL1\n"
++	    "tbz x9, #0, 9f\n"
++	    "mrs x9, MAIR_EL1\n"
++	    "ubfx x9, x9, #8, #8\n"
++	    "cmp x9, #0x44\n"
++	    "b.ne 9f\n"
++	    "movz x9, #0x0a00\n"
++	    "movk x9, #0xea60, lsl #16\n"
++	    "movz x10, #0x321f\n"
++	    "movk x10, #0xea64, lsl #16\n"
++	    "and x14, x10, #-4096\n"
++	    "1:\n"
++	    "at s1e1w, x9\n"
++	    "isb\n"
++	    "mrs x11, PAR_EL1\n"
++	    "tbnz x11, #0, 9f\n"
++	    "ubfx x12, x11, #12, #40\n"
++	    "lsr x13, x9, #12\n"
++	    "cmp x12, x13\n"
++	    "b.ne 9f\n"
++	    "lsr x12, x11, #56\n"
++	    "cmp x12, #0x44\n"
++	    "b.ne 9f\n"
++	    "ubfx x12, x11, #7, #2\n"
++	    "cmp x12, #2\n"
++	    "b.ne 9f\n"
++	    "cmp x9, x10\n"
++	    "b.eq 2f\n"
++	    "and x9, x9, #-4096\n"
++	    "add x9, x9, #1, lsl #12\n"
++	    "cmp x9, x14\n"
++	    "csel x9, x10, x9, eq\n"
++	    "b 1b\n"
++	    "2:\n"
++	    "movz x13, #0x0a00\n"
++	    "movk x13, #0xea60, lsl #16\n"
++	    "movz x10, #4320\n"
++	    "movz x11, #64\n"
++	    "movz w12, #0xff00\n"
++	    "movk w12, #0xffff, lsl #16\n"
++	    "3:\n"
++	    "mov x14, x13\n"
++	    "movz x15, #32\n"
++	    "4:\n"
++	    "stp w12, w12, [x14], #8\n"
++	    "subs x15, x15, #1\n"
++	    "b.ne 4b\n"
++	    "add x13, x13, x10\n"
++	    "subs x11, x11, #1\n"
++	    "b.ne 3b\n"
++	    "dsb sy\n"
++	    "9:\n"
++	    "b 9b\n"
++	    :
++	    :
++	    : "x9", "x10", "x11", "x12", "x13", "x14", "x15", "cc", "memory");
++
++#line 350
+ 	unsigned int    maxmem;
+ 	uint32_t        memsize;
+ 	uint64_t        xmaxmem;
